@@ -1,5 +1,10 @@
 ﻿---
 import 'maplibre-gl/dist/maplibre-gl.css';
+import { Map, NavigationControl, setWorkerUrl } from 'maplibre-gl';
+import { geojson } from 'flatgeobuf';
+
+const baseUrl = import.meta.env.BASE_URL.replace(/\/$/, '');
+setWorkerUrl(`${baseUrl}/maplibre-gl-worker.mjs`);
 ---
 
 <html lang="en">
