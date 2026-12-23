@@ -1,0 +1,332 @@
+﻿---
+import 'maplibre-gl/dist/maplibre-gl.css';
+---
+
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>East TN Spatial Valuation Engine</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 24px 16px;
+        font-family: system-ui, -apple-system, sans-serif;
+        background: #ffffff;
+        color: #111827;
+      }
+      .container {
+        max-width: 1100px;
+        margin: 0 auto;
+      }
+      h1 {
+        margin: 0 0 4px;
+        font-size: 1.4rem;
+        font-weight: 600;
+      }
+      .subtitle {
+        margin: 0 0 16px;
+        font-size: 0.9rem;
+        color: #4b5563;
+      }
+      .table-wrap {
+        border: 1px solid #d1d5db;
+        max-height: 300px;
+        overflow-y: auto;
+        margin-bottom: 20px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.85rem;
+        text-align: left;
+      }
+      thead th {
+        position: sticky;
+        top: 0;
+        background: #f3f4f6;
+        border-bottom: 1px solid #d1d5db;
+        padding: 8px 10px;
+        font-weight: 600;
+      }
+      tbody tr {
+        border-bottom: 1px solid #e5e7eb;
+        cursor: pointer;
+      }
+      tbody tr:hover {
+        background: #f9fafb;
+      }
+      tbody tr.selected {
+        background: #e5e7eb;
+      }
+      td {
+        padding: 7px 10px;
+      }
+      .map-section {
+        display: grid;
+        grid-template-columns: 1fr 300px;
+        gap: 16px;
+        height: 480px;
+      }
+      @media (max-width: 800px) {
+        .map-section {
+          grid-template-columns: 1fr;
+          height: auto;
+        }
+        #map { height: 380px; }
+      }
+      #map {
+        width: 100%;
+        height: 100%;
+        border: 1px solid #d1d5db;
+      }
+      #detail-panel {
+        border: 1px solid #d1d5db;
+        padding: 14px;
+        font-size: 0.85rem;
+        line-height: 1.5;
+        overflow-y: auto;
+      }
+      #detail-panel h2 {
+        margin: 0 0 10px;
+        font-size: 1rem;
+        border-bottom: 1px solid #e5e7eb;
+        padding-bottom: 6px;
+      }
+      #detail-panel :global(.detail-table) {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.82rem;
+      }
+      #detail-panel :global(.detail-table th),
+      #detail-panel :global(.detail-table td) {
+        padding: 5px 4px;
+        border-bottom: 1px solid #e5e7eb;
+        vertical-align: top;
+      }
+      #detail-panel :global(.detail-table th) {
+        text-align: left;
+        font-weight: 500;
+        color: #4b5563;
+        white-space: nowrap;
+        padding-right: 10px;
+      }
+      #detail-panel :global(.detail-table td) {
+        text-align: right;
+        font-weight: 600;
+        color: #111827;
+        word-break: break-word;
+      }
+      .methodology {
+        margin: 0 0 16px;
+        padding: 12px 14px;
+        background: #f9fafb;
+        border: 1px solid #e5e7eb;
+        font-size: 0.85rem;
+        line-height: 1.5;
+        color: #374151;
+      }
+      .methodology summary {
+        font-weight: 600;
+        color: #111827;
+        cursor: pointer;
+      }
+      .methodology ul {
+        margin: 8px 0 0;
+        padding-left: 18px;
+      }
+      .methodology li {
+        margin-bottom: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <h1>East TN Spatial Valuation Engine</h1>
+      <p class="subtitle" id="summary-line">Loading parcel dataset...</p>
+      <details class="methodology" open>
+        <summary>Selection &amp; Ranking Methodology</summary>
+        <ul>
+          <li>
+            <strong>Target Inventory:</strong> Single-family residential parcels (Comptroller class <code>00</code>) with at least one permanent structure, zero manufactured homes, total appraisal between <strong>$210k–$360k</strong>, and structural improvement value &ge; <strong>$140k</strong> (filtering out raw land or teardown shells).
+          </li>
+          <li>
+            <strong>Spatial Exclusions:</strong> Excludes any parcel within <strong>120m</strong> of major highways (TIGER <code>S1100</code>/<code>S1200</code>) or within a <strong>250m</strong> radius of commercial, industrial, multi-family, or mobile-home parcels to isolate quiet residential pockets.
+          </li>
+          <li>
+            <strong>Neighborhood Floor:</strong> Requires at least two habitable residential neighbors (improvement value &gt; $50k) within <strong>250m</strong> averaging &ge; <strong>$275k</strong>, with no immediate neighbor below <strong>$175k</strong>—preventing skewed comps from outlier mansions next to distressed properties.
+          </li>
+          <li>
+            <strong>Ranking Formula:</strong> Sorted ascending by <strong>Appraisal-to-Neighbor Ratio</strong> (<code>appraisal / avg_neighbor_appraisal</code>), using distance from downtown Knoxville (<code>EPSG:32136</code> planar meters) and total appraisal as tie-breakers to surface undervalued homes in higher-equity neighborhoods.
+          </li>
+        </ul>
+      </details>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Rank</th>
+              <th>GIS Link</th>
+              <th>Acres</th>
+              <th>Appraisal</th>
+              <th>Neighbor Avg</th>
+              <th>Ratio</th>
+              <th>Dist (mi)</th>
+            </tr>
+          </thead>
+          <tbody id="top100-body"></tbody>
+        </table>
+      </div>
+
+      <div class="map-section">
+        <div id="map"></div>
+        <aside id="detail-panel">
+          <h2>Parcel Details</h2>
+          <div id="detail-content">Click a row above or a parcel on the map to inspect its metrics.</div>
+        </aside>
+      </div>
+    </div>
+
+    <script>
+      import { Map, NavigationControl } from 'maplibre-gl';
+      import { geojson } from 'flatgeobuf';
+
+      const baseUrl = import.meta.env.BASE_URL.replace(/\/$/, '');
+      const fmt = (n) => Number(n || 0).toLocaleString();
+
+      const host = 'basemaps' + '.cartocdn.com';
+      const styleUrl = `https://${host}/gl/positron-gl-style/style.json`;
+
+      const map = new Map({
+        container: 'map',
+        style: styleUrl,
+        center: [-83.9207, 35.9606],
+        zoom: 10
+      });
+
+      map.addControl(new NavigationControl(), 'top-right');
+
+      const detailContent = document.getElementById('detail-content');
+      const tbody = document.getElementById('top100-body');
+
+      function renderDetails(p) {
+        detailContent.innerHTML = `
+          <table class="detail-table">
+            <tbody>
+              <tr><th>Rank</th><td>#${p.overall_rank}</td></tr>
+              <tr><th>GIS Link</th><td>${p.gislink}</td></tr>
+              <tr><th>County / Tract</th><td>${p.county_num || '-'} / ${p.tract_geoid || '-'}</td></tr>
+              <tr><th>Subdivision</th><td>${p.subdiv || 'N/A'}</td></tr>
+              <tr><th>Acreage</th><td>${p.acres?.toFixed(2)} ac</td></tr>
+              <tr><th>Total Appraisal</th><td>$${fmt(p.appraisal)}</td></tr>
+              <tr><th>Land / Imp</th><td>$${fmt(p.landmktval)} / $${fmt(p.impval)}</td></tr>
+              <tr><th>Neighbors (${p.neighbor_count})</th><td>$${fmt(p.avg_neighbor_appraisal)} avg</td></tr>
+              <tr><th>Min Neighbor</th><td>$${fmt(p.min_neighbor_appraisal)}</td></tr>
+              <tr><th>Appraisal Ratio</th><td>${(p.appraisal_to_nbr_ratio * 100).toFixed(1)}%</td></tr>
+              <tr><th>Year Built / SqFt</th><td>${p.yrblt || 'N/A'} / ${fmt(p.living_sqft)}</td></tr>
+              <tr><th>Grade / Cond</th><td>${p.grade || '-'} / ${p.bldgcond || '-'}</td></tr>
+              <tr><th>Utilities (W/S/E/G)</th><td>${p.water || '-'} / ${p.sewer || '-'} / ${p.elec || '-'} / ${p.gas || '-'}</td></tr>
+              <tr><th>Last Sale</th><td>$${fmt(p.last_sale_price)} (${p.saledate || 'N/A'})</td></tr>
+              <tr><th>Knoxville Dist</th><td>${p.miles_from_knox?.toFixed(1)} mi</td></tr>
+            </tbody>
+          </table>
+        `;
+      }
+
+      map.on('load', async () => {
+        const res = await fetch(`${baseUrl}/data/quick_exit.fgb`);
+        const features = [];
+        for await (const f of geojson.deserialize(res.body)) {
+          features.push(f);
+        }
+
+        document.getElementById('summary-line').textContent =
+          `Showing Top 100 of ${features.length.toLocaleString()} matched parcels across 4 East TN counties.`;
+
+        // Populate Top 100 scrollable table
+        const top100 = features.slice(0, 100);
+        top100.forEach((f) => {
+          const p = f.properties;
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td>#${p.overall_rank}</td>
+            <td>${p.gislink}</td>
+            <td>${p.acres?.toFixed(2)}</td>
+            <td>$${fmt(p.appraisal)}</td>
+            <td>$${fmt(p.avg_neighbor_appraisal)}</td>
+            <td>${(p.appraisal_to_nbr_ratio * 100).toFixed(1)}%</td>
+            <td>${p.miles_from_knox?.toFixed(1)}</td>
+          `;
+          tr.addEventListener('click', () => {
+            tbody.querySelectorAll('tr').forEach((r) => r.classList.remove('selected'));
+            tr.classList.add('selected');
+            renderDetails(p);
+            map.flyTo({ center: [p.lon, p.lat], zoom: 16 });
+          });
+          tbody.appendChild(tr);
+        });
+
+        map.addSource('parcels', {
+          type: 'geojson',
+          data: { type: 'FeatureCollection', features }
+        });
+
+        map.addLayer({
+          id: 'parcel-fills',
+          type: 'fill',
+          source: 'parcels',
+          paint: {
+            'fill-color': [
+              'interpolate', ['linear'], ['get', 'appraisal_to_nbr_ratio'],
+              0.65, '#15803d',
+              0.80, '#0369a1',
+              0.95, '#b45309'
+            ],
+            'fill-opacity': 0.65,
+            'fill-outline-color': '#111827'
+          }
+        });
+
+        map.addSource('parcel-points', {
+          type: 'geojson',
+          data: {
+            type: 'FeatureCollection',
+            features: features.map((f) => ({
+              type: 'Feature',
+              properties: f.properties,
+              geometry: { type: 'Point', coordinates: [f.properties.lon, f.properties.lat] }
+            }))
+          }
+        });
+
+        map.addLayer({
+          id: 'parcel-dots',
+          type: 'circle',
+          source: 'parcel-points',
+          maxzoom: 14,
+          paint: {
+            'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 3, 13, 6],
+            'circle-color': [
+              'interpolate', ['linear'], ['get', 'appraisal_to_nbr_ratio'],
+              0.65, '#15803d',
+              0.80, '#0369a1',
+              0.95, '#b45309'
+            ],
+            'circle-stroke-width': 1,
+            'circle-stroke-color': '#ffffff'
+          }
+        });
+
+        const handleMapClick = (e) => {
+          renderDetails(e.features[0].properties);
+        };
+        map.on('click', 'parcel-fills', handleMapClick);
+        map.on('click', 'parcel-dots', handleMapClick);
+        map.on('mouseenter', 'parcel-fills', () => (map.getCanvas().style.cursor = 'pointer'));
+        map.on('mouseleave', 'parcel-fills', () => (map.getCanvas().style.cursor = ''));
+      });
+    </script>
+  </body>
+</html>
